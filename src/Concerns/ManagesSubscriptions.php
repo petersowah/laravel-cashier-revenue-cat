@@ -2,10 +2,10 @@
 
 namespace PeterSowah\LaravelCashierRevenueCat\Concerns;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Collection;
 use PeterSowah\LaravelCashierRevenueCat\Cashier;
-use PeterSowah\LaravelCashierRevenueCat\Enums\SubscriptionStatus;
 use PeterSowah\LaravelCashierRevenueCat\Models\Subscription;
 
 trait ManagesSubscriptions
@@ -18,7 +18,7 @@ trait ManagesSubscriptions
     public function subscription(?string $name = null): ?Subscription
     {
         $subscription = $this->subscriptions
-            ->when($name, fn (Collection $subscriptions) => $subscriptions->where('name', $name))
+            ->when($name !== null, fn (Collection $subscriptions) => $subscriptions->where('name', $name))
             ->first();
 
         return $subscription instanceof Subscription ? $subscription : null;
@@ -32,7 +32,7 @@ trait ManagesSubscriptions
             return false;
         }
 
-        return ! $product || $subscription->hasProduct($product);
+        return $product === null || $subscription->hasProduct($product);
     }
 
     public function subscribedToProduct(string|array $products, ?string $name = null): bool
@@ -53,14 +53,14 @@ trait ManagesSubscriptions
 
     public function getActiveSubscription(): ?Subscription
     {
-        $subscription = $this->subscriptions()->whereIn('status', SubscriptionStatus::activeCases())->first();
+        $subscription = $this->subscriptions->first(fn (Model $subscription) => $subscription instanceof Subscription && $subscription->active());
 
         return $subscription instanceof Subscription ? $subscription : null;
     }
 
     public function hasActiveSubscription(): bool
     {
-        return $this->subscriptions()->whereIn('status', SubscriptionStatus::activeCases())->exists();
+        return $this->getActiveSubscription() !== null;
     }
 
     public function revenueCatSubscriptions(array $params = []): Collection

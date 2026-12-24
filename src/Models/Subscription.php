@@ -73,7 +73,7 @@ class Subscription extends Model
 
     public function valid(): bool
     {
-        return $this->active() || $this->onTrial() || $this->onGracePeriod();
+        return ! $this->ended() && ($this->active() || $this->onTrial() || $this->onGracePeriod());
     }
 
     public function active(): bool
@@ -83,7 +83,8 @@ class Subscription extends Model
 
     public function scopeActive(Builder $query): void
     {
-        $query->whereIn('status', SubscriptionStatus::activeCases());
+        $query->whereIn('status', SubscriptionStatus::activeCases())
+            ->whereNot(fn (Builder $query) => $this->whereDeadlinePassed($query));
     }
 
     public function onTrial(): bool
@@ -119,15 +120,27 @@ class Subscription extends Model
 
     public function ended(): bool
     {
-        return $this->status === SubscriptionStatus::EXPIRED
-            || ($this->canceled() && $this->ended_at?->isPast());
+        if ($this->status === SubscriptionStatus::EXPIRED) {
+            return true;
+        }
+
+        return ($this->canceled() || $this->status === SubscriptionStatus::GRACE_PERIOD)
+            && (bool) $this->ended_at?->isPast();
     }
 
     public function scopeEnded(Builder $query): void
     {
         $query->where(fn (Builder $query) => $query
             ->where('status', SubscriptionStatus::EXPIRED)
-            ->orWhere(fn (Builder $query) => $query->whereNotNull('canceled_at')->where('ended_at', '<=', Carbon::now())));
+            ->orWhere(fn (Builder $query) => $this->whereDeadlinePassed($query)));
+    }
+
+    protected function whereDeadlinePassed(Builder $query): void
+    {
+        $query->where('ended_at', '<=', Carbon::now())
+            ->where(fn (Builder $query) => $query
+                ->whereNotNull('canceled_at')
+                ->orWhere('status', SubscriptionStatus::GRACE_PERIOD));
     }
 
     public function recurring(): bool
@@ -170,14 +183,39 @@ class Subscription extends Model
     {
         $subscription = $this->asRevenueCatSubscription();
 
+        $status = SubscriptionStatus::fromApiStatus($subscription['status'] ?? 'unknown');
+        $periodStartsAt = $this->toCarbon($subscription['current_period_starts_at'] ?? null);
+        $periodEndsAt = $this->toCarbon($subscription['current_period_ends_at'] ?? null);
+
         $this->forceFill([
-            'status' => SubscriptionStatus::fromApiStatus($subscription['status'] ?? 'unknown'),
+            'status' => $status,
             'store' => $subscription['store'] ?? $this->store,
             'environment' => $subscription['environment'] ?? $this->environment,
-            'current_period_started_at' => $this->toCarbon($subscription['current_period_starts_at'] ?? null) ?? $this->current_period_started_at,
-            'current_period_ended_at' => $this->toCarbon($subscription['current_period_ends_at'] ?? null) ?? $this->current_period_ended_at,
+            'current_period_started_at' => $periodStartsAt ?? $this->current_period_started_at,
+            'current_period_ended_at' => $periodEndsAt ?? $this->current_period_ended_at,
             'ended_at' => $this->toCarbon($subscription['ends_at'] ?? null) ?? $this->ended_at,
-        ])->save();
+        ]);
+
+        if ($status === SubscriptionStatus::TRIAL) {
+            $this->forceFill([
+                'trial_started_at' => $this->trial_started_at ?? $periodStartsAt,
+                'trial_ended_at' => $periodEndsAt ?? $this->trial_ended_at,
+            ]);
+        }
+
+        match ($subscription['auto_renewal_status'] ?? null) {
+            'will_renew', 'will_change_product', 'has_already_renewed' => $this->forceFill([
+                'canceled_at' => null,
+                'ended_at' => null,
+            ]),
+            'will_not_renew' => $this->forceFill([
+                'canceled_at' => $this->canceled_at ?? Carbon::now(),
+                'ended_at' => $this->ended_at ?? $periodEndsAt,
+            ]),
+            default => null,
+        };
+
+        $this->save();
 
         return $this;
     }

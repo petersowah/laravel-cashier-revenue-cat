@@ -11,14 +11,28 @@ class VerifyWebhookAuthorization
 {
     public function handle(Request $request, Closure $next): Response
     {
+        static::verify($request);
+
+        return $next($request);
+    }
+
+    public static function verify(Request $request): void
+    {
+        if (! static::isValid($request)) {
+            throw new AccessDeniedHttpException('Invalid RevenueCat webhook authorization header.');
+        }
+    }
+
+    public static function isValid(Request $request): bool
+    {
         $secret = (string) config('cashier-revenue-cat.webhook.secret');
+
+        if ($secret === '') {
+            return false;
+        }
 
         $authorization = (string) $request->header('Authorization');
 
-        if ($secret === '' || (! hash_equals("Bearer {$secret}", $authorization) && ! hash_equals($secret, $authorization))) {
-            throw new AccessDeniedHttpException('Invalid RevenueCat webhook authorization header.');
-        }
-
-        return $next($request);
+        return hash_equals("Bearer {$secret}", $authorization) || hash_equals($secret, $authorization);
     }
 }

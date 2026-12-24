@@ -35,10 +35,10 @@ class RevenueCat
 
     public function createCustomer(string $customerId, array $attributes = []): array
     {
-        return $this->post($this->path('customers'), array_filter([
-            'id' => $customerId,
-            'attributes' => $this->formatAttributes($attributes),
-        ]));
+        return $this->post($this->path('customers'), array_merge(
+            ['id' => $customerId],
+            $attributes === [] ? [] : ['attributes' => $this->formatAttributes($attributes)],
+        ));
     }
 
     public function deleteCustomer(string $customerId): array

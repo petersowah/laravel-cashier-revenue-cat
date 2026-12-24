@@ -3,6 +3,7 @@
 namespace PeterSowah\LaravelCashierRevenueCat\Tests;
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use PeterSowah\LaravelCashierRevenueCat\Enums\SubscriptionStatus;
 use PeterSowah\LaravelCashierRevenueCat\Events\SubscriptionCanceled;
 use PeterSowah\LaravelCashierRevenueCat\Events\SubscriptionCreated;
@@ -10,6 +11,7 @@ use PeterSowah\LaravelCashierRevenueCat\Events\SubscriptionExpired;
 use PeterSowah\LaravelCashierRevenueCat\Events\SubscriptionUpdated;
 use PeterSowah\LaravelCashierRevenueCat\Events\WebhookHandled;
 use PeterSowah\LaravelCashierRevenueCat\Events\WebhookReceived;
+use PeterSowah\LaravelCashierRevenueCat\Http\Controllers\RevenueCatWebhookController;
 use PHPUnit\Framework\Attributes\Test;
 
 class WebhookTest extends TestCase
@@ -192,6 +194,111 @@ class WebhookTest extends TestCase
 
         $this->assertFalse($from->fresh()->subscribed());
         $this->assertTrue($to->fresh()->subscribed());
+    }
+
+    #[Test]
+    public function the_legacy_controller_verifies_authorization_on_custom_routes()
+    {
+        Route::post('custom/revenuecat', [RevenueCatWebhookController::class, 'handleWebhook']);
+
+        $this->postJson('custom/revenuecat', $this->payload('TEST'), ['Authorization' => 'Bearer invalid'])
+            ->assertForbidden();
+
+        $this->postJson('custom/revenuecat', $this->payload('TEST'), ['Authorization' => 'Bearer test-webhook-secret'])
+            ->assertOk();
+    }
+
+    #[Test]
+    public function a_scheduled_pause_keeps_access_until_expiration()
+    {
+        Event::fake();
+
+        $user = $this->createCustomer();
+
+        $this->sendWebhook($this->payload('INITIAL_PURCHASE'));
+        $this->sendWebhook($this->payload('SUBSCRIPTION_PAUSED', ['event_timestamp_ms' => now()->addSecond()->getTimestampMs()]));
+
+        $subscription = $user->subscription();
+
+        $this->assertSame(SubscriptionStatus::ACTIVE, $subscription->status);
+        $this->assertNotNull($subscription->paused_at);
+        $this->assertTrue($user->subscribed());
+    }
+
+    #[Test]
+    public function extending_a_canceled_subscription_moves_its_end_date()
+    {
+        Event::fake();
+
+        $user = $this->createCustomer();
+        $extendedUntil = now()->addMonths(2)->startOfSecond();
+
+        $this->sendWebhook($this->payload('INITIAL_PURCHASE'));
+        $this->sendWebhook($this->payload('CANCELLATION', ['event_timestamp_ms' => now()->addSecond()->getTimestampMs()]));
+        $this->sendWebhook($this->payload('SUBSCRIPTION_EXTENDED', [
+            'event_timestamp_ms' => now()->addSeconds(2)->getTimestampMs(),
+            'expiration_at_ms' => $extendedUntil->getTimestampMs(),
+        ]));
+
+        $subscription = $user->subscription();
+
+        $this->assertTrue($subscription->canceled());
+        $this->assertTrue($subscription->ended_at->equalTo($extendedUntil));
+    }
+
+    #[Test]
+    public function stale_events_are_ignored()
+    {
+        Event::fake();
+
+        $user = $this->createCustomer();
+
+        $this->sendWebhook($this->payload('INITIAL_PURCHASE', ['event_timestamp_ms' => now()->subMinutes(10)->getTimestampMs()]));
+        $this->sendWebhook($this->payload('EXPIRATION', [
+            'event_timestamp_ms' => now()->getTimestampMs(),
+            'expiration_at_ms' => now()->subMinute()->getTimestampMs(),
+        ]));
+        $this->sendWebhook($this->payload('RENEWAL', ['event_timestamp_ms' => now()->subMinutes(5)->getTimestampMs()]));
+
+        $this->assertSame(SubscriptionStatus::EXPIRED, $user->subscription()->status);
+        $this->assertFalse($user->subscribed());
+    }
+
+    #[Test]
+    public function transferring_to_an_unlinked_customer_expires_the_source()
+    {
+        Event::fake();
+
+        $from = $this->createCustomer();
+
+        $this->sendWebhook($this->payload('INITIAL_PURCHASE'));
+        $this->sendWebhook($this->payload('TRANSFER', [
+            'transferred_from' => ['user_1'],
+            'transferred_to' => ['unlinked'],
+        ]));
+
+        $this->assertFalse($from->fresh()->subscribed());
+
+        Event::assertDispatched(SubscriptionExpired::class);
+    }
+
+    #[Test]
+    public function the_first_webhook_adopts_a_legacy_subscription_row()
+    {
+        Event::fake();
+
+        $user = $this->createCustomer();
+
+        $user->subscriptions()->create([
+            'name' => 'premium',
+            'product_id' => 'premium_monthly',
+            'status' => SubscriptionStatus::ACTIVE,
+        ]);
+
+        $this->sendWebhook($this->payload('RENEWAL'));
+
+        $this->assertSame(1, $user->subscriptions()->count());
+        $this->assertSame('1000000123', $user->subscription()->store_subscription_id);
     }
 
     protected function sendWebhook(array $payload)

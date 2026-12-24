@@ -54,6 +54,16 @@ class RevenueCatTest extends TestCase
     }
 
     #[Test]
+    public function it_keeps_a_customer_id_of_zero()
+    {
+        Http::fake(['*' => Http::response(['object' => 'customer', 'id' => '0'], 201)]);
+
+        RevenueCat::createCustomer('0');
+
+        Http::assertSent(fn (Request $request) => $request->data() === ['id' => '0']);
+    }
+
+    #[Test]
     public function it_sets_customer_attributes()
     {
         Http::fake(['*' => Http::response(['object' => 'list', 'items' => []])]);

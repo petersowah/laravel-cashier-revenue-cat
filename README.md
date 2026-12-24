@@ -357,7 +357,7 @@ class WebhookController extends CashierController
 Then point `REVENUECAT_WEBHOOK_HANDLER` at your controller:
 
 ```ini
-REVENUECAT_WEBHOOK_HANDLER="App\Http\Controllers\WebhookController"
+REVENUECAT_WEBHOOK_HANDLER='App\Http\Controllers\WebhookController'
 ```
 
 <a name="using-the-api-directly"></a>

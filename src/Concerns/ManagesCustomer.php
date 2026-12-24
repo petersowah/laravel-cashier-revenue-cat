@@ -76,7 +76,11 @@ trait ManagesCustomer
 
     public function linkRevenueCatCustomer(string $appUserId): Customer
     {
-        $customer = $this->ensureCustomerModel($this->customer()->create(['revenuecat_id' => $appUserId]));
+        $customer = $this->ensureCustomerModel($this->customer()->make(['revenuecat_id' => $appUserId]));
+
+        if (! $customer->save()) {
+            throw new LogicException("Unable to store the RevenueCat customer [{$appUserId}] locally.");
+        }
 
         $this->setRelation('customer', $customer);
 
@@ -118,9 +122,13 @@ trait ManagesCustomer
     {
         $this->assertCustomerExists();
 
-        Cashier::api()->deleteCustomer($this->revenueCatId());
+        $appUserId = $this->revenueCatId();
 
-        $this->customer->delete();
+        Cashier::api()->deleteCustomer($appUserId);
+
+        if (! $this->customer->delete()) {
+            throw new LogicException("The RevenueCat customer [{$appUserId}] was deleted remotely, but the local record could not be deleted.");
+        }
 
         $this->unsetRelation('customer');
     }

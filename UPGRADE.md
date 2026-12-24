@@ -37,6 +37,9 @@ The webhook route is now registered without the `web` middleware group. The `rou
 
 #### Configuration
 
+`api.base_url` (`REVENUECAT_API_BASE_URL`) is now used for every request, and 1.x ignored it. Make sure it is unset or set to `https://api.revenuecat.com` before upgrading, because your secret API key is sent to that host.
+
+
 The unused `cache`, `logging`, `error_handling`, `currency`, `model` and `api.version` options have been removed. `api.retries` (`REVENUECAT_MAX_RETRIES`) now controls retries. Republish the configuration file if you published it before.
 
 #### Database
@@ -54,6 +57,10 @@ Schema::table('subscriptions', function (Blueprint $table) {
     $table->string('currency', 3)->nullable()->change();
 });
 ```
+
+Existing subscription rows have no RevenueCat or store identifiers after this migration. The first webhook for each subscription links it to the existing row of the same billable with the same `product_id` and no identifiers, instead of creating a new row. To link rows ahead of time, set `store_subscription_id` to the subscription's original store transaction ID, which `RevenueCat::listCustomerSubscriptions($appUserId)` returns as `store_subscription_identifier`. Methods that call RevenueCat, such as `cancel()`, throw a `LogicException` for rows that are not linked yet.
+
+The `status` column may now contain `billing_retry`, `incomplete` and `unknown`. If you roll back to 1.x, update those rows first, because the 1.x enum cannot read them.
 
 #### Billable
 

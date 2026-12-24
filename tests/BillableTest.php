@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Http;
 use PeterSowah\LaravelCashierRevenueCat\Enums\SubscriptionStatus;
 use PeterSowah\LaravelCashierRevenueCat\Exceptions\CustomerAlreadyCreated;
 use PeterSowah\LaravelCashierRevenueCat\Exceptions\InvalidCustomer;
+use PeterSowah\LaravelCashierRevenueCat\Models\Subscription;
 use PeterSowah\LaravelCashierRevenueCat\Tests\Fixtures\User;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -157,6 +158,82 @@ class BillableTest extends TestCase
         $this->assertSame(SubscriptionStatus::CANCELED, $subscription->status);
         $this->assertTrue($subscription->onGracePeriod());
         $this->assertTrue($user->fresh()->subscribed('premium'));
+    }
+
+    #[Test]
+    public function subscription_names_and_products_of_zero_are_matched_exactly()
+    {
+        $user = $this->createCustomer();
+
+        $user->subscriptions()->create(['name' => 'premium', 'product_id' => 'premium_monthly', 'status' => SubscriptionStatus::ACTIVE]);
+
+        $this->assertNull($user->subscription('0'));
+        $this->assertFalse($user->subscribed('premium', '0'));
+        $this->assertTrue($user->subscribed('premium', 'premium_monthly'));
+    }
+
+    #[Test]
+    public function expired_trials_are_not_valid()
+    {
+        $user = $this->createCustomer();
+
+        $user->subscriptions()->create([
+            'name' => 'premium',
+            'status' => SubscriptionStatus::TRIAL,
+            'trial_ended_at' => now()->addWeek(),
+        ]);
+
+        $user->subscription()->markAsExpired();
+
+        $this->assertFalse($user->fresh()->subscribed());
+    }
+
+    #[Test]
+    public function an_elapsed_grace_period_ends_the_subscription()
+    {
+        $user = $this->createCustomer();
+
+        $user->subscriptions()->create([
+            'name' => 'premium',
+            'status' => SubscriptionStatus::GRACE_PERIOD,
+            'ended_at' => now()->subMinute(),
+        ]);
+
+        $this->assertTrue($user->subscription()->ended());
+        $this->assertFalse($user->subscribed());
+        $this->assertFalse($user->hasActiveSubscription());
+        $this->assertSame(0, Subscription::query()->active()->count());
+        $this->assertSame(1, Subscription::query()->ended()->count());
+    }
+
+    #[Test]
+    public function syncing_reconciles_renewal_and_trial_state()
+    {
+        Http::fake([
+            $this->apiUrl('subscriptions/sub123') => Http::response([
+                'id' => 'sub123',
+                'status' => 'trialing',
+                'auto_renewal_status' => 'will_renew',
+                'current_period_starts_at' => now()->subDay()->getTimestampMs(),
+                'current_period_ends_at' => now()->addWeek()->getTimestampMs(),
+            ]),
+        ]);
+
+        $user = $this->createCustomer();
+
+        $user->subscriptions()->create([
+            'name' => 'premium',
+            'revenuecat_id' => 'sub123',
+            'status' => SubscriptionStatus::CANCELED,
+            'canceled_at' => now()->subDay(),
+            'ended_at' => now()->addDay(),
+        ]);
+
+        $subscription = $user->subscription()->syncRevenueCatStatus();
+
+        $this->assertSame(SubscriptionStatus::TRIAL, $subscription->status);
+        $this->assertFalse($subscription->canceled());
+        $this->assertTrue($subscription->onTrial());
     }
 
     #[Test]
