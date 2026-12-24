@@ -4,6 +4,8 @@
 [![Total Downloads](https://img.shields.io/packagist/dt/petersowah/laravel-cashier-revenue-cat.svg?style=flat-square)](https://packagist.org/packages/petersowah/laravel-cashier-revenue-cat)
 
 - [Introduction](#introduction)
+- [Requirements](#requirements)
+- [Upgrading](#upgrading)
 - [Installation](#installation)
 - [Configuration](#configuration)
     - [Billable Model](#billable-model)
@@ -29,6 +31,18 @@
 ## Introduction
 
 Laravel Cashier RevenueCat provides an expressive, fluent interface to [RevenueCat's](https://www.revenuecat.com) REST API v2 and webhooks. It keeps a local copy of your users' App Store, Play Store, Stripe and Web Billing subscriptions in sync, and lets you check entitlements, grant promotional access, issue refunds and manage virtual currencies from your Laravel application.
+
+<a name="requirements"></a>
+## Requirements
+
+- PHP 8.1+
+- Laravel 10, 11, 12 or 13
+- A RevenueCat project with a v2 secret API key
+
+<a name="upgrading"></a>
+## Upgrading
+
+Version 2.0 contains breaking changes. Please review the [upgrade guide](UPGRADE.md) before upgrading from 1.x.
 
 <a name="installation"></a>
 ## Installation
@@ -82,6 +96,8 @@ public function boot(): void
     Cashier::useSubscriptionModel(Subscription::class);
 }
 ```
+
+Custom models must extend `PeterSowah\LaravelCashierRevenueCat\Models\Customer` and `PeterSowah\LaravelCashierRevenueCat\Models\Subscription`.
 
 <a name="api-keys"></a>
 ### API Keys
@@ -169,6 +185,8 @@ $user->revokeEntitlement('premium');
 ## Subscriptions
 
 Subscriptions are created and kept up to date by [webhooks](#handling-webhooks). Each subscription is named after its first entitlement.
+
+Webhooks are matched to your models through the local `customers` table, using the event's app user ID, original app user ID and aliases. A user's purchases are only synced once they are linked with `createAsRevenueCatCustomer`, `createOrGetRevenueCatCustomer` or `linkRevenueCatCustomer`. Events for unknown app user IDs are acknowledged and ignored.
 
 <a name="checking-subscription-status"></a>
 ### Checking Subscription Status
