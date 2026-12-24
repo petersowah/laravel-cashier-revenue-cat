@@ -2,7 +2,6 @@
 
 namespace PeterSowah\LaravelCashierRevenueCat;
 
-use PeterSowah\LaravelCashierRevenueCat\Providers\RouteServiceProvider;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -10,34 +9,31 @@ class LaravelCashierRevenueCatServiceProvider extends PackageServiceProvider
 {
     public function configurePackage(Package $package): void
     {
-        /*
-         * This class is a Package Service Provider
-         *
-         * More info: https://github.com/spatie/laravel-package-tools
-         */
         $package
             ->name('laravel-cashier-revenue-cat')
             ->hasConfigFile('cashier-revenue-cat')
-            ->hasViews()
             ->hasMigrations([
                 'create_customers_table',
                 'create_subscriptions_table',
-            ])
-            ->hasCommand(\PeterSowah\LaravelCashierRevenueCat\Commands\PublishWebhookHandlerCommand::class);
+            ]);
     }
 
     public function packageRegistered(): void
     {
-        $this->app->singleton(RevenueCat::class, function ($app) {
-            return new RevenueCat(config('cashier-revenue-cat.api.key'), config('cashier-revenue-cat.api.project_id'));
-        });
+        $this->app->singleton(RevenueCat::class, fn ($app) => new RevenueCat(
+            (string) $app['config']->get('cashier-revenue-cat.api.key'),
+            (string) $app['config']->get('cashier-revenue-cat.api.project_id'),
+            (string) $app['config']->get('cashier-revenue-cat.api.base_url', 'https://api.revenuecat.com'),
+            (int) $app['config']->get('cashier-revenue-cat.api.retries', 2),
+        ));
 
         $this->app->alias(RevenueCat::class, 'revenuecat');
     }
 
-    public function register(): void
+    public function packageBooted(): void
     {
-        parent::register();
-        $this->app->register(RouteServiceProvider::class);
+        if (Cashier::$registersRoutes) {
+            $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+        }
     }
 }

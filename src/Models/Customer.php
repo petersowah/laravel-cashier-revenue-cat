@@ -3,62 +3,53 @@
 namespace PeterSowah\LaravelCashierRevenueCat\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use PeterSowah\LaravelCashierRevenueCat\Concerns\Billable;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use PeterSowah\LaravelCashierRevenueCat\Cashier;
+use RuntimeException;
 
 /**
  * @property string $revenuecat_id
- * @property string $store
+ * @property string $billable_type
+ * @property int|string $billable_id
+ * @property string|null $email
+ * @property string|null $display_name
+ * @property string|null $phone_number
+ * @property array|null $metadata
  * @property-read Model|null $billable
  */
 class Customer extends Model
 {
-    use Billable;
-
-    protected $table = 'customers';
-
-    protected $fillable = [
-        'revenuecat_id',
-        'email',
-        'display_name',
-        'phone_number',
-        'metadata',
-    ];
+    protected $guarded = [];
 
     protected $casts = [
-        'revenuecat_id' => 'string',
-        'store' => 'string',
         'metadata' => 'array',
     ];
 
-    /**
-     * Get the customer's billable model.
-     */
-    public function billable()
+    public function getTable(): string
+    {
+        return config('cashier-revenue-cat.database.customers_table', 'customers');
+    }
+
+    public function billable(): MorphTo
     {
         return $this->morphTo();
     }
 
-    /**
-     * Get the customer's subscriptions.
-     */
-    public function subscriptions()
+    public function asRevenueCatCustomer(array $params = []): array
     {
-        return $this->hasMany(Subscription::class);
+        return Cashier::api()->getCustomer($this->revenuecat_id, $params);
     }
 
-    /**
-     * Boot the model.
-     */
-    protected static function boot()
+    protected static function booted(): void
     {
-        parent::boot();
-
-        static::creating(function ($customer) {
-            // Ensure only one customer per billable model
-            if (static::where('billable_type', $customer->billable_type)
+        static::creating(function (Customer $customer) {
+            $exists = static::query()
+                ->where('billable_type', $customer->billable_type)
                 ->where('billable_id', $customer->billable_id)
-                ->exists()) {
-                throw new \RuntimeException('A customer already exists for this billable model.');
+                ->exists();
+
+            if ($exists) {
+                throw new RuntimeException('A customer already exists for this billable model.');
             }
         });
     }
