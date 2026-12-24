@@ -2,359 +2,266 @@
 
 namespace PeterSowah\LaravelCashierRevenueCat\Tests;
 
-use GuzzleHttp\Client;
-use GuzzleHttp\Handler\MockHandler;
-use GuzzleHttp\HandlerStack;
-use GuzzleHttp\Psr7\Response;
+use Carbon\Carbon;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use PeterSowah\LaravelCashierRevenueCat\Exceptions\RevenueCatException;
 use PeterSowah\LaravelCashierRevenueCat\Facades\RevenueCat;
+use PeterSowah\LaravelCashierRevenueCat\RevenueCat as RevenueCatClient;
 use PHPUnit\Framework\Attributes\Test;
 
 class RevenueCatTest extends TestCase
 {
-    protected MockHandler $mockHandler;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->mockHandler = new MockHandler;
-        $handlerStack = HandlerStack::create($this->mockHandler);
-        $client = new Client(['handler' => $handlerStack]);
-
-        RevenueCat::setClient($client);
-    }
-
     #[Test]
-    public function it_can_get_a_customer()
+    public function it_gets_a_customer_with_expanded_fields()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'subscriber' => [
-                'original_app_user_id' => 'test-user',
-                'management_url' => 'https://revenuecat.com/manage',
-                'entitlements' => [
-                    'premium' => [
-                        'identifier' => 'premium',
-                        'is_active' => true,
-                        'will_renew' => true,
-                        'period_type' => 'NORMAL',
-                        'latest_purchase_date' => '2024-03-23T00:00:00Z',
-                        'original_purchase_date' => '2024-03-23T00:00:00Z',
-                        'expiration_date' => '2024-04-23T00:00:00Z',
-                    ],
-                ],
-            ],
-        ])));
-
-        $response = RevenueCat::getCustomer('test-user');
-
-        $this->assertArrayHasKey('subscriber', $response);
-        $this->assertEquals('test-user', $response['subscriber']['original_app_user_id']);
-        $this->assertEquals('https://revenuecat.com/manage', $response['subscriber']['management_url']);
-        $this->assertArrayHasKey('entitlements', $response['subscriber']);
-    }
-
-    #[Test]
-    public function it_can_create_a_customer()
-    {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'subscriber' => [
-                'original_app_user_id' => 'test-user',
-                'management_url' => 'https://revenuecat.com/manage',
-                'entitlements' => [],
-            ],
-        ])));
-
-        $response = RevenueCat::createCustomer('test-user', [
-            'attributes' => ['name' => 'Test User'],
+        Http::fake([
+            $this->apiUrl('customers/*') => Http::response(['object' => 'customer', 'id' => 'user_1']),
         ]);
 
-        $this->assertArrayHasKey('subscriber', $response);
-        $this->assertEquals('test-user', $response['subscriber']['original_app_user_id']);
+        $customer = RevenueCat::getCustomer('user_1', ['expand' => ['attributes']]);
+
+        $this->assertSame('user_1', $customer['id']);
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'GET'
+            && $request->url() === $this->apiUrl('customers/user_1?expand=attributes')
+            && $request->hasHeader('Authorization', 'Bearer test-api-key'));
     }
 
     #[Test]
-    public function it_can_get_offerings()
+    public function it_url_encodes_path_segments()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'current_offering_id' => 'test-offering',
-            'offerings' => [
-                [
-                    'identifier' => 'test-offering',
-                    'description' => 'Test Offering',
-                    'packages' => [
-                        [
-                            'identifier' => 'test-package',
-                            'platform_product_identifier' => 'com.example.test',
-                            'store_product' => [
-                                'identifier' => 'com.example.test',
-                                'price' => 9.99,
-                                'price_string' => '$9.99',
-                                'currency_code' => 'USD',
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ])));
+        Http::fake(['*' => Http::response(['id' => '$RCAnonymousID:abc'])]);
 
-        $response = RevenueCat::getOfferings();
+        RevenueCat::getCustomer('$RCAnonymousID:abc');
 
-        $this->assertArrayHasKey('current_offering_id', $response);
-        $this->assertArrayHasKey('offerings', $response);
-        $this->assertEquals('test-offering', $response['current_offering_id']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('customers/%24RCAnonymousID%3Aabc'));
     }
 
     #[Test]
-    public function it_can_get_products()
+    public function it_creates_a_customer_with_attributes()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'products' => [
-                [
-                    'identifier' => 'test-product',
-                    'description' => 'Test Product',
-                    'price' => 9.99,
-                    'currency' => 'USD',
-                ],
-            ],
-        ])));
+        Http::fake(['*' => Http::response(['object' => 'customer', 'id' => 'user_1'], 201)]);
 
-        $response = RevenueCat::getProducts();
+        RevenueCat::createCustomer('user_1', ['$email' => 'peter@example.com']);
 
-        $this->assertArrayHasKey('products', $response);
-        $this->assertEquals('test-product', $response['products'][0]['identifier']);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST'
+            && $request->url() === $this->apiUrl('customers')
+            && $request->data() === [
+                'id' => 'user_1',
+                'attributes' => [['name' => '$email', 'value' => 'peter@example.com']],
+            ]);
     }
 
     #[Test]
-    public function it_can_get_customer_history()
+    public function it_sets_customer_attributes()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'transactions' => [
-                [
-                    'transaction_id' => 'test-transaction',
-                    'product_id' => 'test-product',
-                    'purchase_date' => '2024-03-23T00:00:00Z',
-                    'expiration_date' => '2024-04-23T00:00:00Z',
-                ],
-            ],
-        ])));
+        Http::fake(['*' => Http::response(['object' => 'list', 'items' => []])]);
 
-        $response = RevenueCat::getCustomerHistory('test-user');
+        RevenueCat::setCustomerAttributes('user_1', ['$displayName' => 'Peter']);
 
-        $this->assertArrayHasKey('transactions', $response);
-        $this->assertEquals('test-transaction', $response['transactions'][0]['transaction_id']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('customers/user_1/attributes')
+            && $request['attributes'] === [['name' => '$displayName', 'value' => 'Peter']]);
     }
 
     #[Test]
-    public function it_can_get_customer_entitlements()
+    public function it_lists_customer_resources()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'entitlements' => [
-                'premium' => [
-                    'identifier' => 'premium',
-                    'is_active' => true,
-                    'will_renew' => true,
-                    'period_type' => 'NORMAL',
-                    'latest_purchase_date' => '2024-03-23T00:00:00Z',
-                    'original_purchase_date' => '2024-03-23T00:00:00Z',
-                    'expiration_date' => '2024-04-23T00:00:00Z',
-                ],
-            ],
-        ])));
+        Http::fake(['*' => Http::response(['object' => 'list', 'items' => []])]);
 
-        $response = RevenueCat::getCustomerEntitlements('test-user');
+        RevenueCat::listCustomerActiveEntitlements('user_1');
+        RevenueCat::listCustomerSubscriptions('user_1', ['environment' => 'production']);
+        RevenueCat::listCustomerPurchases('user_1');
+        RevenueCat::listCustomerEvents('user_1', ['limit' => 5]);
+        RevenueCat::listCustomerAliases('user_1');
+        RevenueCat::listCustomerInvoices('user_1');
+        RevenueCat::listCustomerVirtualCurrencies('user_1', ['include_empty_balances' => true]);
 
-        $this->assertArrayHasKey('entitlements', $response);
-        $this->assertArrayHasKey('premium', $response['entitlements']);
-        $this->assertTrue($response['entitlements']['premium']['is_active']);
+        $urls = Http::recorded()->map(fn ($pair) => $pair[0]->url())->all();
+
+        $this->assertSame([
+            $this->apiUrl('customers/user_1/active_entitlements'),
+            $this->apiUrl('customers/user_1/subscriptions?environment=production'),
+            $this->apiUrl('customers/user_1/purchases'),
+            $this->apiUrl('customers/user_1/events?limit=5'),
+            $this->apiUrl('customers/user_1/aliases'),
+            $this->apiUrl('customers/user_1/invoices'),
+            $this->apiUrl('customers/user_1/virtual_currencies?include_empty_balances=true'),
+        ], $urls);
     }
 
     #[Test]
-    public function it_can_get_customer_purchases()
+    public function it_grants_and_revokes_entitlements()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'purchases' => [
-                [
-                    'product_id' => 'test-product',
-                    'purchase_date' => '2024-03-23T00:00:00Z',
-                    'expiration_date' => '2024-04-23T00:00:00Z',
-                    'store' => 'app_store',
-                    'transaction_id' => 'test-transaction',
-                ],
-            ],
-        ])));
+        Carbon::setTestNow('2026-01-01 00:00:00');
 
-        $response = RevenueCat::getCustomerPurchases('test-user');
+        Http::fake(['*' => Http::response(['object' => 'customer', 'id' => 'user_1'])]);
 
-        $this->assertArrayHasKey('purchases', $response);
-        $this->assertEquals('test-product', $response['purchases'][0]['product_id']);
+        RevenueCat::grantEntitlement('user_1', 'entl123', now()->addDays(7));
+        RevenueCat::revokeGrantedEntitlement('user_1', 'entl123');
+
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('customers/user_1/actions/grant_entitlement')
+            && $request->data() === ['entitlement_id' => 'entl123', 'expires_at' => 1767830400000]);
+
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('customers/user_1/actions/revoke_granted_entitlement')
+            && $request->data() === ['entitlement_id' => 'entl123']);
     }
 
     #[Test]
-    public function it_can_get_user_subscriptions()
+    public function it_manages_subscriptions()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'subscriber' => [
-                'entitlements' => [
-                    'premium' => [
-                        'identifier' => 'premium',
-                        'is_active' => true,
-                        'will_renew' => true,
-                        'period_type' => 'NORMAL',
-                        'latest_purchase_date' => '2024-03-23T00:00:00Z',
-                        'original_purchase_date' => '2024-03-23T00:00:00Z',
-                        'expiration_date' => '2024-04-23T00:00:00Z',
-                    ],
-                ],
-            ],
-        ])));
+        Http::fake(['*' => Http::response(['object' => 'subscription', 'id' => 'sub123'])]);
 
-        $response = RevenueCat::getUserSubscriptions('test-user');
+        RevenueCat::searchSubscriptions('1000000123');
+        RevenueCat::cancelSubscription('sub123');
+        RevenueCat::refundSubscription('sub123');
+        RevenueCat::extendSubscription('sub123', 7, 'service_issue');
+        RevenueCat::refundSubscriptionTransaction('sub123', 'tx1', revoke: true);
 
-        $this->assertArrayHasKey('premium', $response);
-        $this->assertTrue($response['premium']['is_active']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('subscriptions?store_subscription_identifier=1000000123'));
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('subscriptions/sub123/actions/cancel') && $request->method() === 'POST');
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('subscriptions/sub123/actions/refund'));
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('subscriptions/sub123/actions/extend')
+            && $request->data() === ['extend_by_days' => 7, 'extend_reason_code' => 'service_issue']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('subscriptions/sub123/transactions/tx1/actions/refund')
+            && $request->data() === ['revoke' => true]);
     }
 
     #[Test]
-    public function it_can_get_customer_offering()
+    public function it_manages_catalog_resources()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'current_offering_id' => 'test-offering',
-            'offerings' => [
-                [
-                    'identifier' => 'test-offering',
-                    'description' => 'Test Offering',
-                    'packages' => [
-                        [
-                            'identifier' => 'test-package',
-                            'platform_product_identifier' => 'com.example.test',
-                            'store_product' => [
-                                'identifier' => 'com.example.test',
-                                'price' => 9.99,
-                                'price_string' => '$9.99',
-                                'currency_code' => 'USD',
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ])));
+        Http::fake(['*' => Http::response(['object' => 'list', 'items' => []])]);
 
-        $response = RevenueCat::getCustomerOffering('test-user');
+        RevenueCat::createEntitlement('premium', 'Premium');
+        RevenueCat::attachProductsToEntitlement('entl1', ['prod1']);
+        RevenueCat::createOffering('default', 'Default');
+        RevenueCat::createPackage('ofrng1', '$rc_monthly', 'Monthly', 1);
+        RevenueCat::listProducts(['app_id' => 'app1']);
 
-        $this->assertArrayHasKey('current_offering_id', $response);
-        $this->assertArrayHasKey('offerings', $response);
-        $this->assertEquals('test-offering', $response['current_offering_id']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('entitlements')
+            && $request->data() === ['lookup_key' => 'premium', 'display_name' => 'Premium']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('entitlements/entl1/actions/attach_products')
+            && $request->data() === ['product_ids' => ['prod1']]);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('offerings')
+            && $request->data() === ['lookup_key' => 'default', 'display_name' => 'Default']);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('offerings/ofrng1/packages')
+            && $request->data() === ['lookup_key' => '$rc_monthly', 'display_name' => 'Monthly', 'position' => 1]);
+        Http::assertSent(fn (Request $request) => $request->url() === $this->apiUrl('products?app_id=app1'));
     }
 
     #[Test]
-    public function it_can_get_customer_non_subscriptions()
+    public function it_finds_the_current_offering_across_pages()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'non_subscriptions' => [
-                [
-                    'product_id' => 'test-product',
-                    'purchase_date' => '2024-03-23T00:00:00Z',
-                    'expiration_date' => '2024-04-23T00:00:00Z',
-                    'store' => 'app_store',
-                    'transaction_id' => 'test-transaction',
-                ],
-            ],
-        ])));
+        Http::fake([
+            $this->apiUrl('offerings?limit=100') => Http::response([
+                'object' => 'list',
+                'items' => [['id' => 'ofrng1', 'is_current' => false]],
+                'next_page' => '/v2/projects/test-project-id/offerings?starting_after=ofrng1',
+            ]),
+            $this->apiUrl('offerings?starting_after=ofrng1&limit=100') => Http::response([
+                'object' => 'list',
+                'items' => [['id' => 'ofrng2', 'is_current' => true]],
+            ]),
+        ]);
 
-        $response = RevenueCat::getCustomerNonSubscriptions('test-user');
-
-        $this->assertArrayHasKey('non_subscriptions', $response);
-        $this->assertEquals('test-product', $response['non_subscriptions'][0]['product_id']);
+        $this->assertSame('ofrng2', RevenueCat::getCurrentOffering()['id']);
     }
 
     #[Test]
-    public function it_can_get_customer_subscriptions()
+    public function it_paginates_lazily()
     {
-        $this->mockHandler->append(new Response(200, [], json_encode([
-            'subscriber' => [
-                'subscriptions' => [
-                    'test-subscription' => [
-                        'product_id' => 'test-product',
-                        'purchase_date' => '2024-03-23T00:00:00Z',
-                        'expiration_date' => '2024-04-23T00:00:00Z',
-                        'store' => 'app_store',
-                        'transaction_id' => 'test-transaction',
-                    ],
-                ],
-            ],
-        ])));
+        Http::fake([
+            $this->apiUrl('customers') => Http::response([
+                'items' => [['id' => 'a'], ['id' => 'b']],
+                'next_page' => '/v2/projects/test-project-id/customers?starting_after=b',
+            ]),
+            $this->apiUrl('customers?starting_after=b') => Http::response([
+                'items' => [['id' => 'c']],
+            ]),
+        ]);
 
-        $response = RevenueCat::getCustomerSubscriptions('test-user');
+        $ids = RevenueCat::paginate(fn (array $params) => RevenueCat::listCustomers($params))->pluck('id')->all();
 
-        $this->assertArrayHasKey('subscriber', $response);
-        $this->assertArrayHasKey('subscriptions', $response['subscriber']);
-        $this->assertEquals('test-product', $response['subscriber']['subscriptions']['test-subscription']['product_id']);
+        $this->assertSame(['a', 'b', 'c'], $ids);
     }
 
     #[Test]
-    public function it_can_get_subscription_name()
+    public function it_returns_the_invoice_download_url()
     {
-        $entitlement = [
-            'identifier' => 'premium',
-            'is_active' => true,
-            'will_renew' => true,
-            'period_type' => 'NORMAL',
-            'latest_purchase_date' => '2024-03-23T00:00:00Z',
-            'original_purchase_date' => '2024-03-23T00:00:00Z',
-            'expiration_date' => '2024-04-23T00:00:00Z',
-        ];
+        Http::fake(['*' => Http::response('', 302, ['Location' => 'https://files.revenuecat.com/invoice.pdf'])]);
 
-        $name = RevenueCat::getSubscriptionName($entitlement);
-
-        $this->assertEquals('premium', $name);
+        $this->assertSame(
+            'https://files.revenuecat.com/invoice.pdf',
+            RevenueCat::getCustomerInvoiceUrl('user_1', 'inv1'),
+        );
     }
 
     #[Test]
-    public function it_returns_empty_string_for_invalid_entitlement()
+    public function it_throws_detailed_exceptions()
     {
-        $entitlement = [
-            'is_active' => true,
-            'will_renew' => true,
-            'period_type' => 'NORMAL',
-        ];
+        Http::fake(['*' => Http::response([
+            'type' => 'parameter_error',
+            'param' => 'customer_id',
+            'message' => 'id is too long',
+            'retryable' => false,
+            'doc_url' => 'https://errors.rev.cat/parameter-error',
+        ], 400)]);
 
-        $name = RevenueCat::getSubscriptionName($entitlement);
+        try {
+            app(RevenueCatClient::class)->getCustomer('user_1');
 
-        $this->assertEquals('', $name);
+            $this->fail('Expected exception was not thrown.');
+        } catch (RevenueCatException $e) {
+            $this->assertSame('id is too long', $e->getMessage());
+            $this->assertSame(400, $e->getStatusCode());
+            $this->assertSame('parameter_error', $e->getErrorType());
+            $this->assertSame('customer_id', $e->getParam());
+            $this->assertFalse($e->isRetryable());
+        }
     }
 
     #[Test]
-    public function it_can_get_subscription_name_from_webhook_event()
+    public function it_retries_rate_limited_requests()
     {
-        $webhookEvent = [
-            'api_version' => '1.0',
-            'event' => [
-                'entitlement_ids' => ['pro'],
-                'product_id' => 'pro_monthly',
-                'type' => 'INITIAL_PURCHASE',
-                'transaction_id' => '2000000885927737',
-            ],
-        ];
+        config()->set('cashier-revenue-cat.api.retries', 1);
+        $this->app->forgetInstance(RevenueCatClient::class);
+        RevenueCat::clearResolvedInstances();
 
-        $name = RevenueCat::getSubscriptionName($webhookEvent['event']);
+        Http::fake(['*' => Http::sequence()
+            ->push(['type' => 'rate_limit_error', 'backoff_ms' => 0], 429, ['Retry-After' => '0'])
+            ->push(['object' => 'customer', 'id' => 'user_1'])]);
 
-        $this->assertEquals('pro', $name);
+        $this->assertSame('user_1', RevenueCat::getCustomer('user_1')['id']);
+
+        Http::assertSentCount(2);
     }
 
     #[Test]
-    public function it_returns_empty_string_for_webhook_event_without_entitlement_ids()
+    public function it_does_not_retry_failed_writes_on_server_errors()
     {
-        $webhookEvent = [
-            'api_version' => '1.0',
-            'event' => [
-                'product_id' => 'pro_monthly',
-                'type' => 'INITIAL_PURCHASE',
-                'transaction_id' => '2000000885927737',
-            ],
-        ];
+        config()->set('cashier-revenue-cat.api.retries', 2);
+        $this->app->forgetInstance(RevenueCatClient::class);
+        RevenueCat::clearResolvedInstances();
 
-        $name = RevenueCat::getSubscriptionName($webhookEvent['event']);
+        Http::fake(['*' => Http::response(['message' => 'boom'], 500)]);
 
-        $this->assertEquals('', $name);
+        try {
+            app(RevenueCatClient::class)->refundSubscription('sub123');
+
+            $this->fail('Expected exception was not thrown.');
+        } catch (RevenueCatException $e) {
+            $this->assertSame(500, $e->getStatusCode());
+        }
+
+        Http::assertSentCount(1);
+    }
+
+    #[Test]
+    public function it_gets_subscription_name_from_webhook_events_and_entitlements()
+    {
+        $this->assertSame('pro', RevenueCat::getSubscriptionName(['entitlement_ids' => ['pro']]));
+        $this->assertSame('premium', RevenueCat::getSubscriptionName(['identifier' => 'premium']));
+        $this->assertSame('premium', RevenueCat::getSubscriptionName(['lookup_key' => 'premium']));
+        $this->assertSame('', RevenueCat::getSubscriptionName(['product_id' => 'pro_monthly']));
     }
 }

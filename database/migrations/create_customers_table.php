@@ -6,15 +6,12 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
-        Schema::create('customers', function (Blueprint $table) {
+        Schema::create(config('cashier-revenue-cat.database.customers_table', 'customers'), function (Blueprint $table) {
             $table->id();
-            $table->string('revenuecat_id')->unique();
             $table->morphs('billable');
+            $table->string('revenuecat_id')->unique();
             $table->string('email')->nullable();
             $table->string('display_name')->nullable();
             $table->string('phone_number')->nullable();
@@ -23,11 +20,8 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
-        Schema::dropIfExists('customers');
+        Schema::dropIfExists(config('cashier-revenue-cat.database.customers_table', 'customers'));
     }
 };

@@ -78,7 +78,7 @@
                 "PeterSowah\\LaravelCashierRevenueCat\\LaravelCashierRevenueCatServiceProvider"
             ],
             "aliases": {
-                "LaravelCashierRevenueCat": "PeterSowah\\LaravelCashierRevenueCat\\Facades\\LaravelCashierRevenueCat"
+                "RevenueCat": "PeterSowah\\LaravelCashierRevenueCat\\Facades\\RevenueCat"
             }
         }
     },
